@@ -1,87 +1,63 @@
 import streamlit as st
+import pandas as pd
 
 from nlp_utils import (
-    analyze_sentiment,
-    preprocess_text,
-    predict_complaint,
-    analyzer
+    analyze_sentiment, predict_complaint,
+    preprocess_text, analyzer, model, vectorizer
 )
 
-st.set_page_config(
-    page_title="ResolveAI",
-    layout="wide"
-)
+st.set_page_config(page_title="ResolveAI", layout="centered")
 
 st.title("ResolveAI")
-st.subheader("Intelligent Customer Sentiment & Complaint Analysis")
+st.subheader("AI-Powered Customer Review Analytics")
 
-st.divider()
-
-text = st.text_area(
-    "Enter Customer Review",
-    height=150,
-    placeholder="Enter your customer review here..."
-)
+text = st.text_area("Enter Customer Review", height=120)
 
 if st.button("Analyze Review", type="primary"):
 
     if text.strip():
 
-        # Analyze customer review
-        sentiment = analyze_sentiment(text)
+        cleaned = preprocess_text(text)
+        features = vectorizer.transform([cleaned])
 
         category = predict_complaint(text)
-
-        cleaned_text = preprocess_text(text)
-
+        sentiment = analyze_sentiment(text)
         scores = analyzer.polarity_scores(text)
 
-        # Display results
+        confidence = model.predict_proba(features).max() * 100
+
         st.subheader("Analysis Results")
 
-        col1, col2, col3 = st.columns(3)
+        col1, col2 = st.columns(2)
 
         col1.metric("Sentiment", sentiment)
-
         col2.metric("Complaint Category", category)
 
-        col3.metric("Sentiment Score", scores["compound"])
+        col3, col4 = st.columns(2)
 
-        # Sentiment breakdown
+        col3.metric("Model Confidence",
+                    f"{confidence:.2f}%" if category != "Unknown" else "N/A")
+
+        col4.metric("Sentiment Score", scores["compound"])
+
         st.subheader("Sentiment Breakdown")
 
-        st.write("Positive")
-        st.progress(scores["pos"])
+        st.bar_chart(pd.Series({
+            "Positive": scores["pos"],
+            "Neutral": scores["neu"],
+            "Negative": scores["neg"]
+        }))
 
-        st.write("Neutral")
-        st.progress(scores["neu"])
+        with st.expander("How NLP Works"):
 
-        st.write("Negative")
-        st.progress(scores["neg"])
+            st.write("**Preprocessed Text**")
+            st.code(cleaned)
 
-        # NLP explanation
-        st.subheader("How NLP Processes Your Review")
-
-        with st.expander("View NLP Processing", expanded=True):
-
-            st.write("Original Text:")
-            st.info(text)
-
-            st.write("Preprocessed Text:")
-            st.code(cleaned_text)
-
-            st.write("Feature Extraction: TF-IDF")
-
-            st.write("ML Model: Logistic Regression")
-
-            st.write("Sentiment Analysis: VADER")
+            st.write("**Feature Extraction:** TF-IDF")
+            st.write("**ML Model:** Logistic Regression")
+            st.write("**Sentiment Engine:** VADER")
 
     else:
-        st.warning("Please enter a customer review.")
+        st.warning("Please enter a review.")
 
-st.divider()
-
-st.caption(
-    "Built using Python, NLTK, TF-IDF, "
-    "Logistic Regression, VADER and Streamlit"
-)
+st.caption("Python | NLTK | Scikit-learn | Streamlit")
