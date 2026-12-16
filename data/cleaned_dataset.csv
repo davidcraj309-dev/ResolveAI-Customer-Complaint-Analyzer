@@ -1,0 +1,16 @@
+review,category,cleaned_text
+My product is DAMAGED!!!,Damage,product damag
+Received a broken item,Damage,receiv broken item
+The parcel is damaged...,Damage,parcel damag
+Product arrived defective,Damage,product arriv defect
+The screen is CRACKED!!!,Damage,screen crack
+My order arrived LATE!!!,Delay,order arriv late
+Delivery is delayed,Delay,deliveri delay
+Parcel arrived late...,Delay,parcel arriv late
+Shipment is delayed,Delay,shipment delay
+Still waiting for delivery,Delay,still wait deliveri
+I want a REFUND!!!,Refund,want refund
+Please return my money,Refund,pleas return money
+Refund my payment!!!,Refund,refund payment
+I need my money back,Refund,need money back
+Please process my refund,Refund,pleas process refund
