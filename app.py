@@ -33,10 +33,9 @@ p, label {font-size: 16px !important;}
 """, unsafe_allow_html=True)
 
 # Application Title
-st.title("ResolveAI")
+st.title("ResolveAI – AI-Powered Customer Complaint & Sentiment Analytics")
 st.subheader("AI-Powered Customer Review Analytics")
 
-st.write("**Model Test Accuracy: 100%**")
 
 # Customer Review Input
 text = st.text_area("Enter Customer Review", height=120)
@@ -116,6 +115,7 @@ if st.button("Analyze Review", type="primary"):
 
             st.write("**Feature Extraction:** TF-IDF")
             st.write("**ML Model:** Logistic Regression")
+            st.write("**Model Test Accuracy:** 100% (Synthetic Dataset)")
             st.write("**Sentiment Engine:** VADER")
 
     else:
