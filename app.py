@@ -33,8 +33,8 @@ p, label {font-size: 16px !important;}
 """, unsafe_allow_html=True)
 
 # Application Title
-st.title("ResolveAI – AI-Powered Customer Complaint & Sentiment Analytics")
-st.subheader("AI-Powered Customer Review Analytics")
+st.title("ResolveAI ")
+st.subheader("AI-Powered Customer Complaint & Sentiment Analytics")
 
 
 # Customer Review Input
