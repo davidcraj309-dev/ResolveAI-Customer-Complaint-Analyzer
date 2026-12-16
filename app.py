@@ -1,39 +1,62 @@
+
 import streamlit as st
 import matplotlib.pyplot as plt
+import nltk
+import re
+import joblib
 
-from nlp_utils import (
-    predict_complaint,
-    preprocess_text,
-    get_sentiment_scores,
-    model,
-    vectorizer
-)
+from pathlib import Path
+from nltk.tokenize import word_tokenize
+from nltk.corpus import stopwords
+from nltk.stem import PorterStemmer
+from transformers import pipeline
 
-# Page Configuration
 st.set_page_config(page_title="ResolveAI", layout="centered")
 
-# UI Styling
-st.markdown("""
-<style>
-h1 {font-size: 44px !important; color: #60a5fa;}
-h2, h3 {font-size: 24px !important;}
-p, label {font-size: 16px !important;}
-.stTextArea textarea {font-size: 18px !important;}
+# 1. Download NLP resources
+nltk.download("punkt_tab", quiet=True)
+nltk.download("stopwords", quiet=True)
 
-[data-testid="stMetric"] {
-    background: #1e293b;
-    padding: 18px;
-    border: 1px solid #334155;
-    border-radius: 12px;
+stop_words = set(stopwords.words("english")) - {
+    "no", "not", "nor", "never"
 }
 
-[data-testid="stMetricValue"] {
-    font-size: 30px !important;
-}
-</style>
-""", unsafe_allow_html=True)
+stemmer = PorterStemmer()
 
-# Application Title
+# 2. Load models
+@st.cache_resource
+def load_models():
+
+    base = Path(__file__).resolve().parent
+
+    model = joblib.load(base / "models/complaint_model.pkl")
+    vectorizer = joblib.load(base / "models/tfidf_vectorizer.pkl")
+
+    sentiment_model = pipeline(
+        "sentiment-analysis",
+        model="cardiffnlp/twitter-roberta-base-sentiment-latest",
+        device=-1
+    )
+
+    return model, vectorizer, sentiment_model
+
+
+model, vectorizer, sentiment_model = load_models()
+
+# 3. Text preprocessing
+def preprocess_text(text):
+
+    text = text.lower()
+    text = re.sub(r"[^a-z\s]", " ", text)
+
+    tokens = word_tokenize(text)
+    tokens = [word for word in tokens if word not in stop_words]
+    tokens = [stemmer.stem(word) for word in tokens]
+
+    return " ".join(tokens)
+
+
+# 4. Streamlit UI
 st.title("ResolveAI")
 st.subheader("AI-Powered Customer Complaint & Sentiment Analytics")
 
@@ -47,15 +70,27 @@ if st.button("Analyze Review", type="primary"):
         cleaned = preprocess_text(text)
         features = vectorizer.transform([cleaned])
 
-        category = predict_complaint(text)
-        confidence = model.predict_proba(features).max() * 100
+        category = model.predict(features)[0]
+        confidence = model.predict_proba(features).max()
 
-        # RoBERTa Sentiment Analysis
-        scores = get_sentiment_scores(text)
+        if features.nnz == 0:
+            category = "Unknown"
+        elif confidence < 0.5:
+            category = "Manual Review"
+
+        # Sentiment Analysis
+        results = sentiment_model(
+            text, top_k=None, truncation=True
+        )
+
+        scores = {
+            item["label"].lower(): item["score"]
+            for item in results
+        }
+
         sentiment = max(scores, key=scores.get).capitalize()
-        sentiment_confidence = max(scores.values()) * 100
 
-        # Analysis Results
+        # Display Results
         st.subheader("Analysis Results")
 
         col1, col2 = st.columns(2)
@@ -63,12 +98,11 @@ if st.button("Analyze Review", type="primary"):
         col2.metric("Complaint Category", category)
 
         col3, col4 = st.columns(2)
-        col3.metric("Classification Confidence",
-                    f"{confidence:.2f}%" if category != "Unknown" else "N/A")
-        col4.metric("Sentiment Confidence", f"{sentiment_confidence:.2f}%")
-
-        if category == "Manual Review":
-            st.warning("Classification confidence is below 50%.")
+        col3.metric(
+            "Classification Confidence",
+            f"{confidence:.2%}" if category != "Unknown" else "N/A"
+        )
+        col4.metric("Sentiment Confidence", f"{max(scores.values()):.2%}")
 
         # Sentiment Graph
         st.subheader("Sentiment Breakdown")
@@ -77,21 +111,14 @@ if st.button("Analyze Review", type="primary"):
         values = [scores[label.lower()] * 100 for label in labels]
 
         plt.style.use("dark_background")
+
         fig, ax = plt.subplots(figsize=(7, 3.5))
 
         bars = ax.bar(labels, values, color="#339af0", width=0.5)
-        ax.bar_label(bars, fmt="%.0f%%", padding=5, fontsize=13)
 
-        ax.set_yticks(range(0, 101, 20))
-        ax.set_yticklabels([f"{i}%" for i in range(0, 101, 20)])
+        ax.bar_label(bars, fmt="%.1f%%", padding=5)
         ax.set_ylim(0, 115)
-        ax.grid(axis="y", linestyle="--", alpha=0.2)
-        ax.set_axisbelow(True)
 
-        for spine in ax.spines.values():
-            spine.set_visible(False)
-
-        ax.tick_params(labelsize=12, length=0)
         fig.patch.set_facecolor("#0f172a")
         ax.set_facecolor("#0f172a")
 
@@ -100,19 +127,14 @@ if st.button("Analyze Review", type="primary"):
 
         # NLP Explanation
         with st.expander("How NLP Works"):
-
-            st.write("**Preprocessed Text**")
             st.code(cleaned)
-
-            st.write("**Feature Extraction:** TF-IDF")
-            st.write("**ML Model:** Logistic Regression")
-            st.write("**Classification Threshold:** 0.5")
-            st.write("**Sentiment Engine:** RoBERTa")
-            st.write("**Deep Learning Framework:** PyTorch")
+            st.write("Feature Extraction: TF-IDF")
+            st.write("ML Model: Logistic Regression")
+            st.write("Sentiment Model: RoBERTa")
+            st.write("Classification Threshold: 0.5")
 
     else:
         st.warning("Please enter a review.")
 
-# Footer
 st.divider()
 st.caption("Python | NLTK | Scikit-learn | RoBERTa | Streamlit")
