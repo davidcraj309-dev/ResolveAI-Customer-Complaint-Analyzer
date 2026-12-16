@@ -1,58 +1,46 @@
-# 1. Import libraries
-
 import streamlit as st
 import pandas as pd
-import joblib
+from nlp_utils import analyze_complaint
 
-from nlp_utils import preprocess_text, analyze_sentiment
+# Page Setup
+st.set_page_config(layout="wide")
+st.title("ResolveAI")
+st.caption("AI-Powered Customer Complaint Analytics")
+st.divider()
 
+# Tabs
+tab1, tab2 = st.tabs(["Single Analysis", "Bulk Analysis"])
 
-# 2. Load saved models
+# Single Analysis
+with tab1:
+    text = st.text_area("Enter Customer Complaint")
 
-model = joblib.load("models/complaint_model.pkl")
+    if st.button("Analyze") and text.strip():
+        result = analyze_complaint(text)
+        st.write(result)
 
-vectorizer = joblib.load("models/tfidf_vectorizer.pkl")
+# Bulk Analysis
+with tab2:
+    file = st.file_uploader("Upload CSV", type="csv")
 
+    if file:
+        df = pd.read_csv(file)
 
-# 3. Streamlit UI
+        if "review" not in df.columns:
+            st.error("Review column missing.")
+            st.stop()
 
-st.title("💬 ResolveAI 1.0")
+        results = []
 
-st.subheader("E-Commerce Customer Complaint Analyzer")
+        for text in df["review"].dropna():
+            results.append(analyze_complaint(str(text)))
 
-st.caption("Powered by NLP and Machine Learning")
+        data = pd.DataFrame(results)
 
-message = st.text_area("Enter customer complaint")
+        st.subheader("Dashboard")
+        st.metric("Total Complaints", len(data))
 
-
-# 4. Analyze complaint
-
-if st.button("Analyze Complaint"):
-
-    if message.strip():
-
-        # NLP preprocessing
-        cleaned = preprocess_text(message)
-
-        # TF-IDF transformation
-        transformed = vectorizer.transform([cleaned])
-
-        # Complaint classification
-        category = model.predict(transformed)[0]
-
-        # Sentiment analysis
-        sentiment = analyze_sentiment(message)
-
-        # Display results
-        st.subheader("Analysis Results")
-
-        st.write("Complaint Category:", category)
-
-        st.write("Customer Sentiment:", sentiment)
-
-        st.write("Processed Text:", cleaned)
-
-        st.success("Analysis completed")
-
-    else:
-        st.warning("Please enter a complaint")
+        if not data.empty:
+            st.bar_chart(data["Category"].value_counts())
+            st.dataframe(data)
+            st.download_button("Download Results", data.to_csv(index=False), "results.csv")
