@@ -7,7 +7,7 @@ from nltk.stem import PorterStemmer
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 
 # 1. Load Model
-bundle = joblib.load("resolveai.joblib")
+bundle = joblib.load("models/resolveai.joblib")
 
 model = bundle["model"]
 vectorizer = bundle["vectorizer"]
