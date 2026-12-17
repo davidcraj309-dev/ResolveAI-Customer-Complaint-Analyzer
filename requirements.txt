@@ -1,9 +1,6 @@
 streamlit
 pandas
-numpy
-nltk
 scikit-learn
 joblib
-matplotlib
-transformers
-torch
+nltk
+simplemma

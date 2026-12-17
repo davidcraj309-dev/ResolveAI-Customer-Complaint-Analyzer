@@ -1,140 +1,129 @@
-
-import streamlit as st
-import matplotlib.pyplot as plt
-import nltk
 import re
 import joblib
-
-from pathlib import Path
-from nltk.tokenize import word_tokenize
-from nltk.corpus import stopwords
+import pandas as pd
+import streamlit as st
+from simplemma import lemmatize
 from nltk.stem import PorterStemmer
-from transformers import pipeline
+from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 
-st.set_page_config(page_title="ResolveAI", layout="centered")
+# 1. Load Model
+bundle = joblib.load("resolveai.joblib")
 
-# 1. Download NLP resources
-nltk.download("punkt_tab", quiet=True)
-nltk.download("stopwords", quiet=True)
+model = bundle["model"]
+vectorizer = bundle["vectorizer"]
+method = bundle["method"]
 
-stop_words = set(stopwords.words("english")) - {
-    "no", "not", "nor", "never"
-}
-
+stop_words = ENGLISH_STOP_WORDS - {"no", "not", "nor", "never", "without"}
 stemmer = PorterStemmer()
 
-# 2. Load models
-@st.cache_resource
-def load_models():
 
-    base = Path(__file__).resolve().parent
-
-    model = joblib.load(base / "models/complaint_model.pkl")
-    vectorizer = joblib.load(base / "models/tfidf_vectorizer.pkl")
-
-    sentiment_model = pipeline(
-        "sentiment-analysis",
-        model="cardiffnlp/twitter-roberta-base-sentiment-latest",
-        device=-1
-    )
-
-    return model, vectorizer, sentiment_model
-
-
-model, vectorizer, sentiment_model = load_models()
-
-# 3. Text preprocessing
+# 2. Text Preprocessing
 def preprocess_text(text):
 
     text = text.lower()
-    text = re.sub(r"[^a-z\s]", " ", text)
+    text = re.sub(r"n['’]t\b", " not", text)
+    text = re.sub(r"[^a-z ]", " ", text)
 
-    tokens = word_tokenize(text)
-    tokens = [word for word in tokens if word not in stop_words]
-    tokens = [stemmer.stem(word) for word in tokens]
+    words = []
 
-    return " ".join(tokens)
+    for word in text.split():
+        if word not in stop_words:
+
+            if method == "stemming":
+                word = stemmer.stem(word)
+            else:
+                word = lemmatize(word, lang="en")
+
+            words.append(word)
+
+    return " ".join(words)
+
+
+# 3. Prediction
+def predict_complaint(text):
+
+    cleaned = preprocess_text(text)
+    features = vectorizer.transform([cleaned])
+
+    if features.nnz == 0:
+        return "Unknown", None
+
+    category = model.predict(features)[0]
+    confidence = model.predict_proba(features).max()
+
+    if confidence < 0.50:
+        category = "Manual Review"
+
+    return category, round(float(confidence) * 100, 2)
 
 
 # 4. Streamlit UI
 st.title("ResolveAI")
-st.subheader("AI-Powered Customer Complaint & Sentiment Analytics")
+st.caption("Customer Complaint Analysis")
 
-text = st.text_area("Enter Customer Review", height=120)
+tab1, tab2, tab3 = st.tabs([
+    "Single Analysis",
+    "Bulk Analysis",
+    "Dashboard"
+])
 
-if st.button("Analyze Review", type="primary"):
 
-    if text.strip():
+# 5. Single Analysis
+with tab1:
 
-        # Complaint Classification
-        cleaned = preprocess_text(text)
-        features = vectorizer.transform([cleaned])
+    text = st.text_area("Enter Complaint")
 
-        category = model.predict(features)[0]
-        confidence = model.predict_proba(features).max()
+    if st.button("Analyze") and text.strip():
 
-        if features.nnz == 0:
-            category = "Unknown"
-        elif confidence < 0.5:
-            category = "Manual Review"
+        category, confidence = predict_complaint(text)
 
-        # Sentiment Analysis
-        results = sentiment_model(
-            text, top_k=None, truncation=True
+        st.write("Category:", category)
+        st.write("Confidence (%):", confidence)
+
+
+# 6. Bulk Analysis
+with tab2:
+
+    file = st.file_uploader("Upload CSV", type="csv")
+
+    if file is not None:
+
+        df = pd.read_csv(file, keep_default_na=False)
+
+        if "review" not in df.columns:
+            st.warning("CSV must contain a review column")
+            st.stop()
+
+        rows = []
+
+        for review in df["review"]:
+            category, confidence = predict_complaint(str(review))
+            rows.append([review, category, confidence])
+
+        results = pd.DataFrame(
+            rows,
+            columns=["Review", "Category", "Confidence (%)"]
         )
 
-        scores = {
-            item["label"].lower(): item["score"]
-            for item in results
-        }
+        st.dataframe(results)
 
-        sentiment = max(scores, key=scores.get).capitalize()
-
-        # Display Results
-        st.subheader("Analysis Results")
-
-        col1, col2 = st.columns(2)
-        col1.metric("Sentiment", sentiment)
-        col2.metric("Complaint Category", category)
-
-        col3, col4 = st.columns(2)
-        col3.metric(
-            "Classification Confidence",
-            f"{confidence:.2%}" if category != "Unknown" else "N/A"
+        st.download_button(
+            "Download Results",
+            results.to_csv(index=False),
+            "predictions.csv"
         )
-        col4.metric("Sentiment Confidence", f"{max(scores.values()):.2%}")
 
-        # Sentiment Graph
-        st.subheader("Sentiment Breakdown")
 
-        labels = ["Positive", "Neutral", "Negative"]
-        values = [scores[label.lower()] * 100 for label in labels]
+# 7. Dashboard
+with tab3:
 
-        plt.style.use("dark_background")
+    if file is not None:
 
-        fig, ax = plt.subplots(figsize=(7, 3.5))
+        st.metric("Total Complaints", len(results))
 
-        bars = ax.bar(labels, values, color="#339af0", width=0.5)
+        st.subheader("Complaint Distribution")
 
-        ax.bar_label(bars, fmt="%.1f%%", padding=5)
-        ax.set_ylim(0, 115)
-
-        fig.patch.set_facecolor("#0f172a")
-        ax.set_facecolor("#0f172a")
-
-        st.pyplot(fig)
-        plt.close(fig)
-
-        # NLP Explanation
-        with st.expander("How NLP Works"):
-            st.code(cleaned)
-            st.write("Feature Extraction: TF-IDF")
-            st.write("ML Model: Logistic Regression")
-            st.write("Sentiment Model: RoBERTa")
-            st.write("Classification Threshold: 0.5")
+        st.bar_chart(results["Category"].value_counts())
 
     else:
-        st.warning("Please enter a review.")
-
-st.divider()
-st.caption("Python | NLTK | Scikit-learn | RoBERTa | Streamlit")
+        st.info("Upload a CSV file first.")
