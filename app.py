@@ -1,216 +1,149 @@
-# 1. Import Libraries
-
+from pathlib import Path
 import re
 import joblib
 import pandas as pd
 import streamlit as st
-
 from nltk.stem import PorterStemmer
 from simplemma import lemmatize
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 
-
-# 2. Load Model
-
-bundle = joblib.load("models/resolveai.joblib")
-
+# Load the saved model
+st.set_page_config(page_title="ResolveAI", layout="wide")
+model_path = Path(__file__).parent / "models" / "resolveai.joblib"
+if not model_path.exists():
+    st.error("Place resolveai.joblib inside the models folder beside app.py.")
+    st.stop()
+bundle = joblib.load(model_path)
 model = bundle["model"]
 vectorizer = bundle["vectorizer"]
-method = bundle["method"]
-
-
-# 3. Initialize NLP Tools
-
 stop_words = ENGLISH_STOP_WORDS - {"no", "not", "nor", "never", "without"}
-
 stemmer = PorterStemmer()
 sia = SentimentIntensityAnalyzer()
 
-
-# 4. Text Preprocessing
-
 def preprocess_text(text):
-
-    text = text.lower()
-    text = re.sub(r"n['’]t\b", " not", text)
-    text = re.sub(r"[^a-z ]", " ", text)
-
-    words = []
-
-    for word in text.split():
-
-        if word not in stop_words:
-
-            if method == "stemming":
-                word = stemmer.stem(word)
-            else:
-                word = lemmatize(word, lang="en")
-
-            words.append(word)
-
-    return " ".join(words)
-
-
-# 5. Sentiment Analysis
+    text = re.sub(r"n['’]t\b", " not", text.lower())
+    words = re.findall("[a-z]+", text)
+    words = [w for w in words if w not in stop_words]
+    if bundle["method"] == "stemming":
+        return " ".join(stemmer.stem(w) for w in words)
+    return " ".join(lemmatize(w, lang="en") for w in words)
 
 def analyze_sentiment(text):
-
     score = sia.polarity_scores(text)["compound"]
-
     if score >= 0.05:
         return "Positive"
-
-    elif score <= -0.05:
+    if score <= -0.05:
         return "Negative"
-
-    else:
-        return "Neutral"
-
-
-# 6. Complaint Prediction
+    return "Neutral"
 
 def predict_complaint(text):
-
     sentiment = analyze_sentiment(text)
-
-    cleaned_text = preprocess_text(text)
-
-    features = vectorizer.transform([cleaned_text])
-
+    features = vectorizer.transform([preprocess_text(text)])
     if features.nnz == 0:
         return "Unknown", sentiment, None
 
-    category = model.predict(features)[0]
-
-    confidence = model.predict_proba(features).max()
-
-    if confidence < 0.50:
+    scores = model.predict_proba(features)[0]
+    category = model.classes_[scores.argmax()]
+    if scores.max() < 0.50:
         category = "Manual Review"
-
-    confidence = round(float(confidence) * 100, 2)
-
-    return category, sentiment, confidence
-
-
-# 7. Streamlit User Interface
-
-st.set_page_config(page_title="ResolveAI", layout="wide")
+    return category, sentiment, round(float(scores.max()) * 100, 2)
 
 st.title("ResolveAI")
-st.caption("AI-Powered Customer Complaint and Sentiment Analysis")
-st.divider()
+st.caption("Customer complaints and review sentiment")
+single, bulk, dashboard = st.tabs(["Single Analysis", "Bulk Analysis", "Dashboard"])
 
-tab1, tab2, tab3 = st.tabs([
-    "Single Analysis",
-    "Bulk Analysis",
-    "Dashboard"
-])
-
-
-# 8. Single Analysis
-
-with tab1:
-
-    text = st.text_area("Enter Customer Review")
-
-    if st.button("Analyze"):
-
-        if text.strip():
-
-            category, sentiment, confidence = predict_complaint(text)
-
-            st.subheader("Analysis Results")
-
-            st.write("Category:", category)
-
-            if sentiment == "Positive":
-                st.success("😊 Sentiment: Positive")
-
-            elif sentiment == "Negative":
-                st.error("😞 Sentiment: Negative")
-
-            else:
-                st.info("😐 Sentiment: Neutral")
-
-            if confidence is not None:
-                st.write("Category Confidence:", f"{confidence}%")
-            else:
-                st.write("Category Confidence: N/A")
-
+with single:
+    text = st.text_area("Enter a customer review")
+    if st.button("Analyze") and text.strip():
+        category, sentiment, confidence = predict_complaint(text)
+        st.write("Category:", category)
+        if sentiment == "Positive":
+            st.success("Review sentiment: Positive")
+        elif sentiment == "Negative":
+            st.error("Review sentiment: Negative")
         else:
-            st.warning("Please enter a customer review")
+            st.info("Review sentiment: Neutral")
+        st.write("Category confidence (%):", confidence if confidence is not None else "N/A")
 
+# Clear previous predictions when the upload changes.
+def clear_results():
+    st.session_state.results = pd.DataFrame()
 
-# 9. Bulk Analysis
+if "results" not in st.session_state:
+    clear_results()
 
-results = pd.DataFrame()
-
-with tab2:
-
-    file = st.file_uploader("Upload CSV File", type="csv")
-
+with bulk:
+    st.subheader("Bulk review analysis")
+    file = st.file_uploader("Upload a CSV with a review column", type="csv",
+                            on_change=clear_results)
     if file is not None:
-
-        df = pd.read_csv(file, keep_default_na=False)
-
-        if "review" not in df.columns:
-            st.warning("CSV must contain a review column")
+        try:
+            df = pd.read_csv(file, dtype=str, keep_default_na=False)
+        except ValueError:
+            st.error("Upload a valid UTF-8 CSV file.")
             st.stop()
 
-        rows = []
+        df.columns = df.columns.str.strip().str.lower()
+        if list(df.columns).count("review") != 1:
+            st.warning("Include one column named review.")
+            st.stop()
 
-        for review in df["review"]:
+        reviews = df["review"].str.strip()
+        reviews = reviews[reviews != ""]
+        st.write("Non-empty reviews:", len(reviews))
+        with st.expander("Preview dataset"):
+            st.dataframe(df.head())
 
-            review = str(review).strip()
+        if st.button("Analyze All Reviews", disabled=reviews.empty):
+            rows = []
+            with st.spinner("Analyzing reviews..."):
+                for review in reviews:
+                    category, sentiment, confidence = predict_complaint(review)
+                    rows.append([review, category, sentiment, confidence])
+            st.session_state.results = pd.DataFrame(
+                rows, columns=["Review", "Category", "Sentiment", "Category Confidence (%)"]
+            )
+            st.success("Analysis complete. Open Dashboard for the full batch.")
 
-            if review:
-
-                category, sentiment, confidence = predict_complaint(review)
-
-                rows.append([review, category, sentiment, confidence])
-
-        results = pd.DataFrame(
-            rows,
-            columns=["Review", "Category", "Sentiment", "Confidence (%)"]
-        )
-
-        st.metric("Total Reviews", len(results))
-
-        st.dataframe(results)
-
-        st.download_button(
-            "Download Results",
-            results.to_csv(index=False),
-            "predictions.csv",
-            "text/csv"
-        )
-
-
-# 10. Dashboard
-
-with tab3:
-
+    results = st.session_state.results
     if not results.empty:
+        left, right = st.columns(2)
+        category = left.selectbox("Category", ["All"] + sorted(results["Category"].unique()))
+        sentiment = right.selectbox("Sentiment", ["All", "Positive", "Neutral", "Negative"])
+        filtered = results
+        if category != "All":
+            filtered = filtered[filtered["Category"] == category]
+        if sentiment != "All":
+            filtered = filtered[filtered["Sentiment"] == sentiment]
+        st.caption(f"Showing {len(filtered)} of {len(results)} reviews")
+        st.dataframe(filtered, hide_index=True)
+        st.download_button("Download filtered results", filtered.to_csv(index=False),
+                           "predictions.csv", "text/csv")
 
-        positive = (results["Sentiment"] == "Positive").sum()
-        negative = (results["Sentiment"] == "Negative").sum()
-        neutral = (results["Sentiment"] == "Neutral").sum()
-
-        col1, col2, col3, col4 = st.columns(4)
-
-        col1.metric("Total Reviews", len(results))
-        col2.metric("😊 Positive", positive)
-        col3.metric("😞 Negative", negative)
-        col4.metric("😐 Neutral", neutral)
-
-        st.divider()
-
-        st.subheader("Complaint Distribution")
-        st.bar_chart(results["Category"].value_counts())
-
-        st.subheader("Sentiment Distribution")
-        st.bar_chart(results["Sentiment"].value_counts())
-
+with dashboard:
+    st.subheader("Customer review dashboard")
+    if results.empty:
+        st.info("In Bulk Analysis, upload a CSV and click Analyze All Reviews.")
     else:
-        st.info("Upload a CSV file to view the dashboard.")
+        st.caption("All reviews in the analyzed CSV, regardless of table filters")
+        counts = results["Sentiment"].value_counts()
+        negative = results[results["Sentiment"] == "Negative"]
+        a, b, c, d = st.columns(4)
+        a.metric("Total reviews", len(results))
+        b.metric("Positive", counts.get("Positive", 0))
+        c.metric("Negative", len(negative))
+        d.metric("Neutral", counts.get("Neutral", 0))
+
+        categories = results["Category"]
+        known = categories[~categories.isin(["Unknown", "Manual Review"])]
+        left, right = st.columns(2)
+        left.metric("Most frequent complaint", ", ".join(known.mode()) or "Unclassified")
+        right.metric("Negative review rate", f"{len(negative) / len(results):.1%}")
+
+        left.subheader("Complaint distribution")
+        left.bar_chart(categories.value_counts(), color="#4F8BF9")
+        right.subheader("Sentiment distribution")
+        right.bar_chart(counts, color="#16A085")
+        st.subheader("Negative customer reviews")
+        st.dataframe(negative, hide_index=True)
